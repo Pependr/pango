@@ -20,6 +20,24 @@ void asm_push_byte(assembler_s *as, uint8_t b);
 
 void asm_run(assembler_s *as, size_t entry_point_offset);
 
+static_assert(0, "TODO: asm_reg_e");
+typedef enum {
+} asm_reg_e;
+
+typedef enum {
+	ASM_SZ_BYTE  = 1,
+	ASM_SZ_WORD  = 2,
+	ASM_SZ_DWORD = 4,
+	ASM_SZ_QWORD = 8,
+} asm_size_e;
+
+void asm_mov_reg_to_reg(assembler_s *as, asm_reg_e src, asm_reg_e dst, asm_size_e sz);
+void asm_mov_reg_to_mem(assembler_s *as, asm_reg_e src, asm_reg_e dst, int32_t disp, asm_size_e sz);
+void asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e dst, asm_size_e sz);
+void asm_mov_mem_to_mem(assembler_s *as, asm_reg_e src, int32_t src_disp, asm_reg_e dst, int32_t dst_disp, asm_size_e sz);
+void asm_mov_imm_to_reg(assembler_s *as, int64_t val, asm_reg_e dst, asm_size_e sz);
+void asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t disp, asm_size_e sz);
+
 #ifdef ASSEMBLER_IMPLEMENTATION
 
 #include <string.h>
@@ -102,3 +120,4 @@ void asm_run(assembler_s *as, size_t entry_point_offset) {
 #endif // ASSEMBLER_IMPLEMENTATION
 
 #endif // ASSEMBLER_H_
+
