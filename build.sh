@@ -6,6 +6,6 @@ cc -o pagesize pagesize.c
 
 cc \
 -Wall -Wextra \
--o visc visc.c \
+-o pango pango.c \
 -DASSEMBLER_PAGE_SIZE=$(./pagesize) \
 -DDEBUG -ggdb3
