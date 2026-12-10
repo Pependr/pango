@@ -256,7 +256,42 @@ void asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e 
 	}
 }
 
-void asm_mov_mem_to_mem(assembler_s *as, asm_reg_e src, int32_t src_disp, asm_reg_e dst, int32_t dst_disp, asm_size_e sz);
+void asm_mov_mem_to_mem(assembler_s *as, asm_reg_e src, int32_t src_disp, asm_reg_e dst, int32_t dst_disp, asm_size_e sz) {
+	ASSERT(ASM_IS_SZ(sz), "%u is not a member of asm_size_e", sz);
+
+	switch (sz) {
+		case ASM_SZ_BYTE: {
+			asm_push_byte(as, 0xa4);
+		} break;
+		case ASM_SZ_WORD: {
+			asm_push_byte(as, ASM_OPERAND_SZ_OVERRIDE);
+			asm_push_byte(as, 0xa5);
+		} break;
+		case ASM_SZ_DWORD: {
+			asm_push_byte(as, 0xa5);
+		} break;
+		case ASM_SZ_QWORD: {
+			asm_push_byte(as, ASM_REX_HEAD | ASM_REX_W);
+			asm_push_byte(as, 0xa5);
+		} break;
+	}
+
+	uint8_t modrm = asm_dispatch_modrm(abs(src_disp) > abs(dest_disp) ? src_disp : dest_disp);
+
+	asm_push_byte(as, modrm << 6 | src << 3 | dst);
+
+	switch (modrm) {
+		case ASM_MODRM_DISP8: {
+			asm_push_byte(as, src_disp);
+			asm_push_byte(as, dest_disp);
+		} break;
+		case ASM_MODRM_DISP32: {
+			asm_push_dword(as, src_disp);
+			asm_push_dword(as, dest_disp);
+		} break;
+	}
+}
+
 size_t asm_mov_imm_to_reg(assembler_s *as, int64_t val, asm_reg_e dst, asm_size_e sz);
 size_t asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t disp, asm_size_e sz);
 
