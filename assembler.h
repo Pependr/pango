@@ -42,7 +42,6 @@ typedef enum {
 void   asm_mov_reg_to_reg(assembler_s *as, asm_reg_e src, asm_reg_e dst, asm_size_e sz);
 void   asm_mov_reg_to_mem(assembler_s *as, asm_reg_e src, asm_reg_e dst, int32_t disp, asm_size_e sz);
 void   asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e dst, asm_size_e sz);
-void   asm_mov_mem_to_mem(assembler_s *as, asm_reg_e src, int32_t src_disp, asm_reg_e dst, int32_t dst_disp, asm_size_e sz);
 size_t asm_mov_imm_to_reg(assembler_s *as, int64_t val, asm_reg_e dst, asm_size_e sz);
 size_t asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t disp, asm_size_e sz);
 
@@ -53,37 +52,24 @@ size_t asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t d
 
 typedef void (*asm_entry_t)(void);
 
-#ifndef ASSEMBLER_PAGE_SIZE
-#   define ASSEMBLER_PAGE_SIZE 4096UL
-#endif
-
-#ifndef ASSEMBLER_BUILD_PROT
-#   define ASSEMBLER_BUILD_PROT (PROT_READ | PROT_WRITE)
-#endif
-
-#ifndef ASSEMBLER_RUN_PROT
-#   define ASSEMBLER_RUN_PROT (PROT_READ | PROT_EXEC)
-#endif
+#define ASSEMBLER_BUILD_PROT (PROT_READ | PROT_WRITE)
+#define ASSEMBLER_RUN_PROT (PROT_READ | PROT_EXEC)
 
 void asm_init(assembler_s *as, size_t max_pages) {
 	as->text = mmap(NULL, max_pages * ASSEMBLER_PAGE_SIZE,
 		PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	ASSERT_ERROR(as->text != MAP_FAILED);
 
-	void *err = mmap(as->text, ASSEMBLER_PAGE_SIZE,
-		ASSEMBLER_BUILD_PROT, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-	ASSERT_ERROR(err != MAP_FAILED);
+	ASSERT_ERROR(mmap(as->text, ASSEMBLER_PAGE_SIZE,
+		ASSEMBLER_BUILD_PROT, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
 
 	as->mapped_pages   = 1;
 	as->reserved_pages = max_pages;
 }
 
 void asm_destroy(assembler_s *as) {
-	int err0 = munmap(as->text, as->reserved_pages * ASSEMBLER_PAGE_SIZE);
-	ASSERT_ERROR(err0 >= 0);
-
-	void *err1 = memset(as, 0, sizeof(*as));
-	ASSERT_ERROR(err1 != NULL);
+	ASSERT_ERROR(munmap(as->text, as->reserved_pages * ASSEMBLER_PAGE_SIZE) >= 0);
+	ASSERT_ERROR(memset(as, 0, sizeof(*as)) != NULL);
 }
 
 size_t asm_get_rip(const assembler_s *as) {
@@ -98,11 +84,10 @@ size_t asm_reserve(assembler_s *as, size_t n) {
 		return rip;
 	}
 
-	ASSERT(as->mapped_pages < as->reserved_pages, "Out of memory");
+	ASSERT(as->mapped_pages < as->reserved_pages, "Arena overflow");
 
-	void *err = mmap(as->text + as->mapped_pages * ASSEMBLER_PAGE_SIZE, ASSEMBLER_PAGE_SIZE,
-		ASSEMBLER_BUILD_PROT, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-	ASSERT_ERROR(err != MAP_FAILED);
+	ASSERT_ERROR(mmap(as->text + as->mapped_pages * ASSEMBLER_PAGE_SIZE, ASSEMBLER_PAGE_SIZE,
+		ASSEMBLER_BUILD_PROT, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
 
 	as->mapped_pages += 1;
 	as->page_counter = as->page_counter + n - ASSEMBLER_PAGE_SIZE;
@@ -117,24 +102,24 @@ void asm_push_byte(assembler_s *as, uint8_t b) {
 
 void asm_push_dword(assembler_s *as, uint32_t d) {
 	size_t i = asm_reserve(as, 4);
-	as->text[i++] = (d >> 0) & (~0b11);
-	as->text[i++] = (d >> 2) & (~0b11);
-	as->text[i++] = (d >> 4) & (~0b11);
-	as->text[i++] = (d >> 6) & (~0b11);
+	as->text[i++] = (d >>  0) & 0xff;
+	as->text[i++] = (d >>  8) & 0xff;
+	as->text[i++] = (d >> 16) & 0xff;
+	as->text[i++] = (d >> 24) & 0xff;
 }
 
 void asm_run(assembler_s *as, size_t entry_point_offset) {
-	int err = mprotect(as->text, asm_get_rip(as), ASSEMBLER_RUN_PROT);
-	ASSERT_ERROR(err >= 0);
+	ASSERT_ERROR(mprotect(as->text, asm_get_rip(as), ASSEMBLER_RUN_PROT) >= 0);
 
 	((asm_entry_t)(as->text + entry_point_offset))();
 
-	err = mprotect(as->text, asm_get_rip(as), ASSEMBLER_BUILD_PROT);
-	ASSERT_ERROR(err >= 0);
+	ASSERT_ERROR(mprotect(as->text, asm_get_rip(as), ASSEMBLER_BUILD_PROT) >= 0);
 }
 
 #ifdef DEBUG
 #	define ASM_IS_SZ(x) ((x) == ASM_SZ_BYTE || (x) == ASM_SZ_WORD || (x) == ASM_SZ_DWORD || (x) == ASM_SZ_QWORD)
+#else
+#	define ASM_IS_SZ(x)
 #endif
 
 enum {
@@ -145,7 +130,6 @@ enum {
 };
 
 #define ASM_OPERAND_SZ_OVERRIDE 0x66
-#define ASM_ADDRESS_SZ_OVERRIDE 0x67
 
 #define ASM_REX_HEAD (1 << 7) // 0b0100 << 4
 
@@ -252,42 +236,6 @@ void asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e 
 		} break;
 		case ASM_MODRM_DISP32: {
 			asm_push_dword(as, disp);
-		} break;
-	}
-}
-
-void asm_mov_mem_to_mem(assembler_s *as, asm_reg_e src, int32_t src_disp, asm_reg_e dst, int32_t dst_disp, asm_size_e sz) {
-	ASSERT(ASM_IS_SZ(sz), "%u is not a member of asm_size_e", sz);
-
-	switch (sz) {
-		case ASM_SZ_BYTE: {
-			asm_push_byte(as, 0xa4);
-		} break;
-		case ASM_SZ_WORD: {
-			asm_push_byte(as, ASM_OPERAND_SZ_OVERRIDE);
-			asm_push_byte(as, 0xa5);
-		} break;
-		case ASM_SZ_DWORD: {
-			asm_push_byte(as, 0xa5);
-		} break;
-		case ASM_SZ_QWORD: {
-			asm_push_byte(as, ASM_REX_HEAD | ASM_REX_W);
-			asm_push_byte(as, 0xa5);
-		} break;
-	}
-
-	uint8_t modrm = asm_dispatch_modrm(abs(src_disp) > abs(dest_disp) ? src_disp : dest_disp);
-
-	asm_push_byte(as, modrm << 6 | src << 3 | dst);
-
-	switch (modrm) {
-		case ASM_MODRM_DISP8: {
-			asm_push_byte(as, src_disp);
-			asm_push_byte(as, dest_disp);
-		} break;
-		case ASM_MODRM_DISP32: {
-			asm_push_dword(as, src_disp);
-			asm_push_dword(as, dest_disp);
 		} break;
 	}
 }

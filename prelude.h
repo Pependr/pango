@@ -23,8 +23,8 @@
 
 #else // DEBUG
 
-#define ASSERT(...)
-#define ASSERT_ERROR(...)
+#define ASSERT(expr, ...) expr
+#define ASSERT_ERROR(expr) expr
 
 #endif // DEBUG
 
