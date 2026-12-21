@@ -2,164 +2,259 @@
 #define LEXER_H_
 
 #include "prelude.h"
-
-typedef struct {
-    size_t row;
-    char *cursor;
-    char *line_end;
-    char *line_buffer;
-} lexer_s;
-
-typedef enum {
-    TOKEN_NONE,
-    TOKEN_PUNCT,
-    TOKEN_IDENT,
-    TOKEN_INT,
-    TOKEN_FLOAT,
-    TOKEN_STRING,
-} token_type_e;
-
-typedef struct {
-    token_type_e type;
-    size_t row, col;
-    union {
-        uint64_t integer;
-        float64_t floating;
-        struct {
-            const char *data;
-            size_t len;
-        } string;
-    };
-} token_s;
-
-bool lexer_next(FILE *source, lexer_s *l, token_s *t);
-void lexer_trace_token(FILE *stream, const lexer_s *l, const token_s *t, size_t indent);
-
-#ifdef LEXER_IMPLEMENTATION
+#include "logging.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-void lexer_trace_token(FILE *stream, const lexer_s *l, const token_s *t, size_t indent) {
-    fprintf(stream, "\033[%zuC%s\n", indent, l->line_buffer);
 
-    fprintf(stream, "\033[%zuC", indent + t->col - 1);
-    for (char *i = l->line_buffer + t->col; i < l->cursor; ++i)
-        fputc('^', stream);
-    fputc('\n', stream);
+typedef struct {
+    size_t row;
+    char *cursor;
+	const char *line_start;
+    const char *end;
+} lexer_s;
+
+typedef enum {
+    TOKEN_NONE,
+    TOKEN_PUNCT,
+	TOKEN_OPERATOR,
+	TOKEN_KEYWORD,
+    TOKEN_IDENT,
+    TOKEN_STRING,
+    TOKEN_INT,
+    TOKEN_FLOAT,
+} token_type_e;
+
+typedef enum {
+	LEXER_OP_COLON,
+	LEXER_OP_ARROW,
+	LEXER_OP_EQ,
+	LEXER_OP_DOT,
+	LEXER_OP_COUNT,
+} lexer_operator_e;
+
+typedef enum {
+	LEXER_KEYWORD_IMPORT,
+	LEXER_KEYWORD_RETURN,
+	LEXER_KEYWORD_COUNT,
+} lexer_keyword_e;
+
+typedef struct {
+    token_type_e type;
+    size_t row, col;
+	string_view_s text;
+    union {
+		char punct;
+		lexer_operator_e operator;
+		lexer_keyword_e keyword;
+        uint64_t integer;
+        double floating;
+    };
+} token_s;
+
+#define LEXER_PUNCTS ";,()[]{}"
+
+static_assert(LEXER_OP_COUNT == 4, "Operators count has been updated");
+static string_view_s lexer_operators[LEXER_OP_COUNT] = {
+	[LEXER_OP_COLON] = SV_LIT(":"),
+	[LEXER_OP_ARROW] = SV_LIT("->"),
+	[LEXER_OP_EQ] = SV_LIT("="),
+	[LEXER_OP_DOT] = SV_LIT("."),
+};
+
+static_assert(LEXER_KEYWORD_COUNT == 2, "Keywords count has been updated");
+static string_view_s lexer_keywords[LEXER_KEYWORD_COUNT] = {
+	[LEXER_KEYWORD_IMPORT] = SV_LIT("import"),
+	[LEXER_KEYWORD_RETURN] = SV_LIT("return"),
+};
+
+#ifndef LEXER_SOURCE_BUFFER_CAP
+#	define LEXER_SOURCE_BUFFER_CAP (1 << 20) // 1MB
+#endif
+
+static char lexer_source_buffer[LEXER_SOURCE_BUFFER_CAP] = {0};
+
+static lexer_s lexer_from_file(const char *filepath) {
+	FILE *f = fopen(filepath, "r");
+	if (!f && errno == EEXIST) return (lexer_s) {0};
+	ASSERT_ERROR(f);
+
+	ASSERT_ERROR(fseek(f, 0, SEEK_END) >= 0);
+
+	long filesize = ftell(f);
+	ASSERT_ERROR(filesize >= 0);
+
+	ASSERT(filesize <= LEXER_SOURCE_BUFFER_CAP,
+		"Source buffer overflow when reading %s: %ld", filepath, filesize);
+
+	rewind(f);
+	
+	clearerr(f);
+	fread(lexer_source_buffer, 1, filesize, f);
+	ASSERT_ERROR(!ferror(f));
+
+	ASSERT_ERROR(fclose(f) >= 0);
+
+	return (lexer_s) { .row = 0,
+					   .cursor = lexer_source_buffer,
+					   .line_start = lexer_source_buffer,
+					   .end = lexer_source_buffer + filesize };
 }
 
-void lexer_get_token(lexer_s *l, token_s *t) {
-    if (*l->cursor == '"') {
-        l->cursor += 1;
-        t->string.data = l->cursor;
+static inline size_t lexer_lookup(const lexer_s *l, const string_view_s *table, size_t table_len) {
+	size_t buffer_len = labs(l->end - l->cursor);
 
-        while (*l->cursor++ != '"' && l->cursor < l->line_end);
-        if (l->cursor >= l->line_end) return;
+	for (size_t i = 0; i < table_len; ++i) {
+		if (buffer_len < table[i].len)
+			continue;
+		if (strncmp(l->cursor, table[i].data, table[i].len) == 0)
+			return i;
+	}
+
+	return table_len;
+}
+
+static inline int lexer_is_ident(int c) {
+	return isalnum(c) || c == '_';
+}
+
+static bool lexer_get_token(lexer_s *l, token_s *t) {
+	while (l->cursor < l->end && isspace(*l->cursor)) {
+		if (*l->cursor == '\n') {
+			l->line_start = ++l->cursor;
+			l->row += 1;
+			continue;
+		}
+		l->cursor += 1;
+	}
+
+	t->type = TOKEN_NONE;
+	t->row  = l->row + 1;
+	t->col  = labs(l->cursor - l->line_start) + 1;
+
+	t->text.data = l->cursor;
+	t->text.len  = 1;
+
+	if (l->cursor == l->end) return false;
+
+	if (*l->cursor == '"') {
+		l->cursor += 1;
+
+        while (*l->cursor != '"' && l->cursor < l->end) {
+			if (*l->cursor == '\n') return false;
+			l->cursor += 1;
+		}
+
+		if (l->cursor == l->end) return false;
 
         t->type = TOKEN_STRING;
-        t->string.len = labs(l->cursor - t->string.data);
+        t->text.len = labs(++l->cursor - t->text.data);
 
-        return;
+        return true;
     }
 
-    if (ispunct(*l->cursor)) {
-        t->type = TOKEN_PUNCT;
-        t->string.data = l->cursor;
-
-        while (ispunct(*l->cursor++));
-
-        t->string.len = labs(l->cursor - t->string.data);
-
-        return;
-    }
-
-    if (isdigit(*l->cursor)) {
+	if (isdigit(*l->cursor)) {
         if (*l->cursor == '0') {
-            switch (l->cursor[1]) {
+			l->cursor += 1;
+
+			if (*l->cursor == 0 || isspace(*l->cursor) || ispunct(*l->cursor)) {
+                t->type = TOKEN_INT;
+				t->integer = 0;
+				t->text.len = labs(l->cursor - t->text.data);
+				return true;
+            }
+
+			switch (*l->cursor) {
                 case 'b': {
-                    t->integer = strtoul(l->cursor + 2, &l->cursor, 2);
+                    t->integer = strtoul(l->cursor + 1, &l->cursor, 2);
                 } break;
                 case 'o': {
-                    t->integer = strtoul(l->cursor + 2, &l->cursor, 8);
+                    t->integer = strtoul(l->cursor + 1, &l->cursor, 8);
                 } break;
                 case 'x': {
-                    t->integer = strtoul(l->cursor + 2, &l->cursor, 16);
+                    t->integer = strtoul(l->cursor + 1, &l->cursor, 16);
                 } break;
             }
 
             if (*l->cursor == 0 || isspace(*l->cursor) || ispunct(*l->cursor)) {
                 t->type = TOKEN_INT;
+				t->text.len = labs(l->cursor - t->text.data);
+				return true;
             }
 
-            return;
+            return false;
         }
 
         char *peeker = l->cursor;
 
-        while (isdigit(*peeker++));
+        while (isdigit(*peeker)) peeker++;
 
         if (*peeker == '.') {
             t->type = TOKEN_FLOAT;
             t->floating = strtold(l->cursor, &l->cursor);
-        } else if (*peeker == 0 || isspace(*peeker) || ispunct(*peeker)) {
+			t->text.len = labs(l->cursor - t->text.data);
+			return true;
+        }
+
+		if (*peeker == 0 || isspace(*peeker) || ispunct(*peeker)) {
             t->type = TOKEN_INT;
             t->integer = strtoul(l->cursor, &l->cursor, 10);
+			t->text.len = labs(l->cursor - t->text.data);
+			return true;
         }
 
-        return;
+        return false;
+    }
+	
+	if (strchr(LEXER_PUNCTS, *l->cursor) != NULL) {
+        t->type = TOKEN_PUNCT;
+		t->punct = *l->cursor++;
+        return true;
     }
 
-    if (isalnum(*l->cursor)) {
-        t->type = TOKEN_IDENT;
-        t->string.data = l->cursor;
+	lexer_operator_e op = lexer_lookup(l, lexer_operators, LEXER_OP_COUNT);
+	if (op != LEXER_OP_COUNT) {
+		t->type = TOKEN_OPERATOR;
+		t->operator = op;
+		t->text.len = lexer_operators[op].len;
 
-        while (isalnum(*l->cursor++));
+		l->cursor += t->text.len;
 
-        t->string.len = labs(l->cursor - t->string.data);
+		return true;
+	}
+	
+	lexer_keyword_e kw = lexer_lookup(l, lexer_keywords, LEXER_KEYWORD_COUNT);
+	if (kw != LEXER_KEYWORD_COUNT) {
+		t->type = TOKEN_KEYWORD;
+		t->keyword = kw;
+		t->text.len = lexer_keywords[kw].len;
 
-        return;
-    }
+		l->cursor += t->text.len;
+
+		return true;
+	}
+	
+	if (lexer_is_ident(*l->cursor)) {
+		t->type = TOKEN_IDENT;
+
+		while (l->cursor < l->end && lexer_is_ident(*(++l->cursor)))
+			t->text.len += 1;
+
+		return true;
+	}
+
+	return false;
 }
 
-bool lexer_next(FILE *source, lexer_s *l, token_s *t) {
-    for (;;) {
-        while (l->cursor < l->line_end) {
-            if (isspace(*l->cursor)) {
-                l->cursor += 1;
-                continue;
-            }
-
-            t->type = TOKEN_NONE;
-            t->row  = l->row;
-            t->col  = labs(l->cursor - l->line_buffer) + 1;
-
-            lexer_get_token(l, t);
-
-            return true;
-        }
-
-        size_t fuck_glibc;
-        ssize_t ln = getline(&l->line_buffer, &fuck_glibc, source);
-        if (ln < 0) break;
-
-        l->row += 1;
-        l->cursor = l->line_buffer;
-        l->line_end = l->line_buffer + ln - 1;
-        *l->line_end = 0;
-    }
-
-    ASSERT_ERROR(feof(source));
-
-    free(l->line_buffer);
-    memset(l, 0, sizeof(*l));
-    memset(t, 0, sizeof(*t));
-
-    return false;
+static inline logging_location_s lexer_location_from_token(const char *filename, const token_s *t) {
+	return (logging_location_s) { .filename = filename,
+								  .row		= t->row,
+								  .col		= t->col,
+								  .text		= t->text };
 }
-
-#endif // LEXER_IMPLEMENTATION
 
 #endif // LEXER_H_
+

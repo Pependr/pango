@@ -3,23 +3,15 @@
 
 #include "prelude.h"
 
+#include <string.h>
+#include <sys/mman.h>
+
 typedef struct {
-    size_t   mapped_pages;
-	size_t   reserved_pages;
-	size_t   page_counter;
+    size_t mapped_pages;
+	size_t reserved_pages;
+	size_t page_counter;
 	uint8_t *text;
 } assembler_s;
-
-void asm_init(assembler_s *as, size_t max_pages);
-void asm_destroy(assembler_s *as);
-
-size_t asm_get_rip(const assembler_s *as);
-
-size_t asm_reserve(assembler_s *as, size_t n);
-void asm_push_byte(assembler_s *as, uint8_t b);
-void asm_push_dword(assembler_s *as, uint32_t d);
-
-void asm_run(assembler_s *as, size_t entry_point_offset);
 
 typedef enum {
 	ASM_REG_RAX, // 0b000
@@ -39,23 +31,12 @@ typedef enum {
 	ASM_SZ_QWORD = 8,
 } asm_size_e;
 
-void   asm_mov_reg_to_reg(assembler_s *as, asm_reg_e src, asm_reg_e dst, asm_size_e sz);
-void   asm_mov_reg_to_mem(assembler_s *as, asm_reg_e src, asm_reg_e dst, int32_t disp, asm_size_e sz);
-void   asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e dst, asm_size_e sz);
-size_t asm_mov_imm_to_reg(assembler_s *as, int64_t val, asm_reg_e dst, asm_size_e sz);
-size_t asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t disp, asm_size_e sz);
-
-#ifdef ASSEMBLER_IMPLEMENTATION
-
-#include <string.h>
-#include <sys/mman.h>
-
 typedef void (*asm_entry_t)(void);
 
 #define ASSEMBLER_BUILD_PROT (PROT_READ | PROT_WRITE)
 #define ASSEMBLER_RUN_PROT (PROT_READ | PROT_EXEC)
 
-void asm_init(assembler_s *as, size_t max_pages) {
+static void asm_init(assembler_s *as, size_t max_pages) {
 	as->text = mmap(NULL, max_pages * ASSEMBLER_PAGE_SIZE,
 		PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	ASSERT_ERROR(as->text != MAP_FAILED);
@@ -67,16 +48,16 @@ void asm_init(assembler_s *as, size_t max_pages) {
 	as->reserved_pages = max_pages;
 }
 
-void asm_destroy(assembler_s *as) {
+static inline void asm_destroy(assembler_s *as) {
 	ASSERT_ERROR(munmap(as->text, as->reserved_pages * ASSEMBLER_PAGE_SIZE) >= 0);
 	ASSERT_ERROR(memset(as, 0, sizeof(*as)) != NULL);
 }
 
-size_t asm_get_rip(const assembler_s *as) {
+static inline size_t asm_get_rip(const assembler_s *as) {
 	return (as->mapped_pages - 1) * ASSEMBLER_PAGE_SIZE + as->page_counter;
 }
 
-size_t asm_reserve(assembler_s *as, size_t n) {
+static size_t asm_reserve(assembler_s *as, size_t n) {
 	size_t rip = asm_get_rip(as);
 
 	if (as->page_counter + n <= ASSEMBLER_PAGE_SIZE) {
@@ -95,12 +76,12 @@ size_t asm_reserve(assembler_s *as, size_t n) {
 	return rip;
 }
 
-void asm_push_byte(assembler_s *as, uint8_t b) {
+static inline void asm_push_byte(assembler_s *as, uint8_t b) {
 	size_t i = asm_reserve(as, 1);
 	as->text[i] = b;
 }
 
-void asm_push_dword(assembler_s *as, uint32_t d) {
+static inline void asm_push_dword(assembler_s *as, uint32_t d) {
 	size_t i = asm_reserve(as, 4);
 	as->text[i++] = (d >>  0) & 0xff;
 	as->text[i++] = (d >>  8) & 0xff;
@@ -108,7 +89,7 @@ void asm_push_dword(assembler_s *as, uint32_t d) {
 	as->text[i++] = (d >> 24) & 0xff;
 }
 
-void asm_run(assembler_s *as, size_t entry_point_offset) {
+static inline void asm_run(assembler_s *as, size_t entry_point_offset) {
 	ASSERT_ERROR(mprotect(as->text, asm_get_rip(as), ASSEMBLER_RUN_PROT) >= 0);
 
 	((asm_entry_t)(as->text + entry_point_offset))();
@@ -116,11 +97,7 @@ void asm_run(assembler_s *as, size_t entry_point_offset) {
 	ASSERT_ERROR(mprotect(as->text, asm_get_rip(as), ASSEMBLER_BUILD_PROT) >= 0);
 }
 
-#ifdef DEBUG
-#	define ASM_IS_SZ(x) ((x) == ASM_SZ_BYTE || (x) == ASM_SZ_WORD || (x) == ASM_SZ_DWORD || (x) == ASM_SZ_QWORD)
-#else
-#	define ASM_IS_SZ(x)
-#endif
+#define ASM_IS_SZ(x) ((x) == ASM_SZ_BYTE || (x) == ASM_SZ_WORD || (x) == ASM_SZ_DWORD || (x) == ASM_SZ_QWORD)
 
 enum {
 	ASM_MODRM_MEMORY, // 0b00
@@ -140,7 +117,7 @@ enum {
 	ASM_REX_B = 1 << 0,
 };
 
-void asm_mov_reg_to_reg(assembler_s *as, asm_reg_e src, asm_reg_e dst, asm_size_e sz) {
+static void asm_mov_reg_to_reg(assembler_s *as, asm_reg_e src, asm_reg_e dst, asm_size_e sz) {
 	ASSERT(ASM_IS_SZ(sz), "%u is not a member of asm_size_e", sz);
 
 	switch (sz) {
@@ -163,7 +140,7 @@ void asm_mov_reg_to_reg(assembler_s *as, asm_reg_e src, asm_reg_e dst, asm_size_
 	asm_push_byte(as, ASM_MODRM_DIRECT << 6 | src << 3 | dst);
 }
 
-uint8_t asm_dispatch_modrm(int32_t disp) {
+static inline uint8_t asm_dispatch_modrm(int32_t disp) {
 	if (disp == 0) return ASM_MODRM_MEMORY;
 
 	if (INT8_MIN <= disp && disp <= INT8_MAX)
@@ -172,7 +149,7 @@ uint8_t asm_dispatch_modrm(int32_t disp) {
 	return ASM_MODRM_DISP32;
 }
 
-void asm_mov_reg_to_mem(assembler_s *as, asm_reg_e src, asm_reg_e dst, int32_t disp, asm_size_e sz) {
+static void asm_mov_reg_to_mem(assembler_s *as, asm_reg_e src, asm_reg_e dst, int32_t disp, asm_size_e sz) {
 	ASSERT(ASM_IS_SZ(sz), "%u is not a member of asm_size_e", sz);
 
 	switch (sz) {
@@ -206,7 +183,7 @@ void asm_mov_reg_to_mem(assembler_s *as, asm_reg_e src, asm_reg_e dst, int32_t d
 	}
 }
 
-void asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e dst, asm_size_e sz) {
+static void asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e dst, asm_size_e sz) {
 	ASSERT(ASM_IS_SZ(sz), "%u is not a member of asm_size_e", sz);
 
 	switch (sz) {
@@ -240,10 +217,8 @@ void asm_mov_mem_to_reg(assembler_s *as, asm_reg_e src, int32_t disp, asm_reg_e 
 	}
 }
 
-size_t asm_mov_imm_to_reg(assembler_s *as, int64_t val, asm_reg_e dst, asm_size_e sz);
-size_t asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t disp, asm_size_e sz);
-
-#endif // ASSEMBLER_IMPLEMENTATION
+static size_t asm_mov_imm_to_reg(assembler_s *as, int64_t val, asm_reg_e dst, asm_size_e sz);
+static size_t asm_mov_imm_to_mem(assembler_s *as, int64_t val, asm_reg_e dst, int32_t disp, asm_size_e sz);
 
 #endif // ASSEMBLER_H_
 

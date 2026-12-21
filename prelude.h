@@ -5,7 +5,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-typedef double float64_t;
+#include <assert.h>
+
+typedef struct {
+	const char *data;
+	size_t len;
+} string_view_s;
+
+#define SV_LIT(lit) ((string_view_s) { .data = (lit), .len = sizeof(lit) - 1 })
 
 #ifdef DEBUG
 
@@ -25,9 +32,10 @@ typedef double float64_t;
 
 #else // DEBUG
 
-#define ASSERT(expr, ...) expr
+#define ASSERT(...)
 #define ASSERT_ERROR(expr) expr
 
 #endif // DEBUG
 
 #endif // PRELUDE_H_
+

@@ -8,4 +8,5 @@ cc \
 -Wall -Wextra -Wno-unused-value \
 -o pangoc pangoc.c \
 -DASSEMBLER_PAGE_SIZE=$(./pagesize) \
--DDEBUG -ggdb3
+-DDEBUG -ggdb3 \
+

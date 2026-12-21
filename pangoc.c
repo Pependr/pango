@@ -1,45 +1,49 @@
-#define LEXER_IMPLEMENTATION
+#include "logging.h"
 #include "lexer.h"
 
 
-int main() {
-    lexer_s l = {0};
+int main(int argc, const char **argv) {
+	if (argc < 2) {
+		logging_tracef(LOG_ERROR, LOGGING_LOC_NONE, "Usage: %s <INPUT_FILE>", argv[0]);
+		return 1;
+	}
+
+	const char *path = argv[1];
+
+    lexer_s l = lexer_from_file(path);
     token_s t = {0};
 
-    FILE *f = fopen(__FILE__, "r");
-
-    while (lexer_next(f, &l, &t)) {
-        fprintf(stderr, "[%s:%lu:%lu] token: ", __FILE__, t.row, t.col);
+    while (lexer_get_token(&l, &t)) {
+		logging_location_s loc = lexer_location_from_token(path, &t);
 
         switch (t.type) {
                 case TOKEN_NONE: {
-                    fprintf(stderr, "NONE");
+					ASSERT(false, "NONE is not possible");
                 } break;
                 case TOKEN_PUNCT: {
-                    fprintf(stderr, "PUNCT('%.*s')", (uint32_t)t.string.len, t.string.data);
+                    logging_tracef(LOG_HINT, loc, "PUNCT('%c')", t.punct);
                 } break;
                 case TOKEN_IDENT: {
-                    fprintf(stderr, "IDENT(%.*s)", (uint32_t)t.string.len, t.string.data);
+                    logging_tracef(LOG_HINT, loc, "IDENT(%.*s)", (int)t.text.len, t.text.data);
                 } break;
                 case TOKEN_INT: {
-                    fprintf(stderr, "INT(%lu)", t.integer);
+                    logging_tracef(LOG_HINT, loc, "INT(%lu)", t.integer);
                 } break;
                 case TOKEN_FLOAT: {
-                    fprintf(stderr, "FLOAT(%lf)", t.floating);
+                    logging_tracef(LOG_HINT, loc, "FLOAT(%lf)", t.floating);
                 } break;
                 case TOKEN_STRING: {
-                    fprintf(stderr, "STRING(\"%.*s\")", (uint32_t)t.string.len, t.string.data);
+                    logging_tracef(LOG_HINT, loc, "STRING(%.*s)", (int)t.text.len, t.text.data);
+                } break;
+                case TOKEN_OPERATOR: {
+                    logging_tracef(LOG_HINT, loc, "OPERATOR(%.*s)", (int)t.text.len, t.text.data);
+                } break;
+                case TOKEN_KEYWORD: {
+                    logging_tracef(LOG_HINT, loc, "KEYWORD(%.*s)", (int)t.text.len, t.text.data);
                 } break;
         }
-
-        fputc('\n', stderr);
-
-        lexer_trace_token(stderr, &l, &t, 4);
-
-        if (t.type == TOKEN_NONE) break;
     }
-
-    ASSERT_ERROR(fclose(f) >= 0);
 
     return 0;
 }
+

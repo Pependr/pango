@@ -1,0 +1,10 @@
+import io;
+
+main: [] -> int32 = {
+	io.println "yo, snapchat!";
+	
+	x: float32 = 6.7;
+
+	return 0;
+};
+
