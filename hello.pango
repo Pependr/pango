@@ -5,5 +5,5 @@ main: [] -> int32 = {
 	
 	x: float32 = 6.7;
 
-	return 0x0;
+	return 0;
 };
