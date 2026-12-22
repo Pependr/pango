@@ -19,9 +19,13 @@ typedef enum {
 	COLOR_RED = 31,
 	COLOR_MAGENTA = 35,
 	COLOR_CYAN = 36,
+	COLOR_WHITE = 37,
 } logging_color_e;
 
-#define COLORED(str) "\x1b[1;%um"str"\x1b[0m"
+
+#define LOGGING_COLORED_BEGIN "\x1b[1;%um"
+#define LOGGING_COLORED_END "\x1b[0m"
+#define LOGGING_COLORED(str) LOGGING_COLORED_BEGIN str LOGGING_COLORED_END
 
 #ifndef LOGGING_INDENT
 #	define LOGGING_INDENT "\t"
@@ -46,7 +50,9 @@ static log_level_info_s logging_level_info[LOG_COUNT] = {
 	[LOG_HINT]  = { "hint", COLOR_CYAN },
 };
 
-#define logging_stream stderr
+#ifndef LOGGING_STREAM
+#	define LOGGING_STREAM stderr
+#endif
 
 static bool logging_hints = true;
 static bool logging_warns = true;
@@ -62,43 +68,50 @@ static void logging_trace_token(FILE *stream, logging_location_s loc, logging_co
 
 	fprintf(stream, "\x1b" "7");
 
-	fprintf(stream, COLORED("%.*s"), highlight, (int)loc.text.len, loc.text.data);
+	fprintf(stream, LOGGING_COLORED("%.*s"), highlight, (int)loc.text.len, loc.text.data);
 
 	fprintf(stream, "%.*s\n", (int)epilogue_len, epilogue);
 
-	fprintf(stream, "\x1b" "8");
-	fprintf(stream, "\x1b[B");
+	fprintf(stream, "\x1b" "8" "\x1b[B");
 
-	fprintf(stream, "\x1b[1;%um", highlight);
+	fprintf(stream, LOGGING_COLORED_BEGIN, highlight);
 	for (size_t i = 0; i < loc.text.len; ++i)
 		fputc('^', stream);
-	fprintf(stream, "\x1b[0m\n");
+	fprintf(stream, LOGGING_COLORED_END"\n");
 }
 
 static void logging_tracef(log_level_e lvl, logging_location_s loc, const char *fmt, ...) {
 	if (lvl == LOG_WARN && !logging_warns) return;
 	if (lvl == LOG_HINT && !logging_hints) return;
 
-	if (loc.row != 0 && loc.col != 0) {
-		fprintf(logging_stream, "[%s:%lu:%lu] " COLORED("%s") ": ",
-			loc.filename, loc.row, loc.col,
-			logging_level_info[lvl].clr, logging_level_info[lvl].str);
-	}
+	if (loc.filename && loc.row != 0 && loc.col != 0)
+		fprintf(LOGGING_STREAM, "[%s:%lu:%lu] ", loc.filename, loc.row, loc.col);
+
+	fprintf(LOGGING_STREAM, LOGGING_COLORED("%s") ": ",
+		logging_level_info[lvl].clr, logging_level_info[lvl].str);
 
 	va_list args;
 	va_start(args, fmt);
 
-	vfprintf(logging_stream, fmt, args);
+	vfprintf(LOGGING_STREAM, fmt, args);
 
 	va_end(args);
 
 	if (loc.text.data != NULL) {
-		fprintf(logging_stream, "\n"LOGGING_INDENT);
-		logging_trace_token(logging_stream, loc, logging_level_info[lvl].clr);
+		fprintf(LOGGING_STREAM, "\n"LOGGING_INDENT);
+		logging_trace_token(LOGGING_STREAM, loc, logging_level_info[lvl].clr);
 	}
 
-	fputc('\n', logging_stream);
+	fputc('\n', LOGGING_STREAM);
 }
 
-#endif // LOGGING_H_
+static inline logging_location_s logging_loc_from_sv(const char *filename, string_view_s text, size_t start, size_t len) {
+	return (logging_location_s) { .filename	= filename,
+								  .col		= start + 1,
+								  .text		= { text.data + start, len } };
+}
 
+#define LOGGING_SUGGESTF(fmt, ...) if (logging_hints)														\
+	fprintf(LOGGING_STREAM, "\x1b" "8" "\x1b[2B" LOGGING_COLORED(fmt) "\n\n", COLOR_WHITE, ##__VA_ARGS__)	\
+
+#endif // LOGGING_H_

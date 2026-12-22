@@ -4,7 +4,7 @@
 
 int main(int argc, const char **argv) {
 	if (argc < 2) {
-		logging_tracef(LOG_ERROR, LOGGING_LOC_NONE, "Usage: %s <INPUT_FILE>", argv[0]);
+		logging_tracef(LOG_ERROR, LOGGING_LOC_NONE, "usage: %s <INPUT_FILE>", argv[0]);
 		return 1;
 	}
 
