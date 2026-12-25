@@ -28,7 +28,7 @@ typedef enum {
 #define LOGGING_COLORED(str) LOGGING_COLORED_BEGIN str LOGGING_COLORED_END
 
 #ifndef LOGGING_INDENT
-#	define LOGGING_INDENT "\t"
+#	define LOGGING_INDENT "    "
 #endif
 
 typedef enum {
@@ -97,21 +97,23 @@ static void logging_tracef(log_level_e lvl, logging_location_s loc, const char *
 
 	va_end(args);
 
-	if (loc.text.data != NULL) {
-		fprintf(LOGGING_STREAM, "\n"LOGGING_INDENT);
+	fputc('\n', LOGGING_STREAM);
+
+	if (loc.text.data) {
+		fprintf(LOGGING_STREAM, LOGGING_INDENT);
 		logging_trace_token(LOGGING_STREAM, loc, logging_level_info[lvl].clr);
 	}
-
-	fputc('\n', LOGGING_STREAM);
 }
 
-static inline logging_location_s logging_loc_from_sv(const char *filename, string_view_s text, size_t start, size_t len) {
-	return (logging_location_s) { .filename	= filename,
-								  .col		= start + 1,
-								  .text		= { text.data + start, len } };
+static inline logging_location_s logging_loc_from_sv(string_view_s text, size_t start, size_t len) {
+	return (logging_location_s) { .col	= start + 1,
+								  .text	= { text.data + start, len } };
 }
 
-#define LOGGING_SUGGESTF(fmt, ...) if (logging_hints)														\
-	fprintf(LOGGING_STREAM, "\x1b" "8" "\x1b[2B" LOGGING_COLORED(fmt) "\n\n", COLOR_WHITE, ##__VA_ARGS__)	\
+#define LOGGING_SUGGESTF(fmt, ...) do {																			\
+	if (logging_hints) {																						\
+		fprintf(LOGGING_STREAM, "\x1b" "8" "\x1b[2B" LOGGING_COLORED(fmt) "\n", COLOR_WHITE, ##__VA_ARGS__);	\
+	}																											\
+} while (0)
 
 #endif // LOGGING_H_
