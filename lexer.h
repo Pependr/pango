@@ -12,21 +12,21 @@
 
 typedef struct {
 	const char *filename;
-    size_t row;
-    char *cursor;
+	size_t row;
+	char *cursor;
 	const char *line_start;
-    const char *end;
+	const char *end;
 } lexer_s;
 
 typedef enum {
-    TOKEN_NONE,
-    TOKEN_PUNCT,
+	TOKEN_NONE,
+	TOKEN_PUNCT,
 	TOKEN_OPERATOR,
 	TOKEN_KEYWORD,
-    TOKEN_IDENT,
-    TOKEN_STRING,
-    TOKEN_INT,
-    TOKEN_FLOAT,
+	TOKEN_IDENT,
+	TOKEN_STRING,
+	TOKEN_INT,
+	TOKEN_FLOAT,
 } token_type_e;
 
 typedef enum {
@@ -44,16 +44,16 @@ typedef enum {
 } lexer_keyword_e;
 
 typedef struct {
-    token_type_e type;
-    size_t row, col;
-	string_view_s text;
-    union {
+	token_type_e type;
+	logging_location_s loc;
+	union {
 		char punct;
 		lexer_operator_e operator;
 		lexer_keyword_e keyword;
-        uint64_t integer;
-        double floating;
-    };
+		uint64_t integer;
+		double floating;
+		string_view_s string;
+	};
 } token_s;
 
 #define LEXER_PUNCTS ";,()[]{}"
@@ -107,171 +107,192 @@ static lexer_s lexer_from_file(const char *filepath) {
 					   .end = lexer_source_buffer + filesize };
 }
 
-static inline logging_location_s lexer_location_from_token(const char *filename, const token_s *t) {
-	return (logging_location_s) { .filename = filename,
-								  .row		= t->row,
-								  .col		= t->col,
-								  .text		= t->text };
+static inline logging_location_s lexer_location(const lexer_s *l) {
+	return (logging_location_s) { .filename = l->filename,
+								  .row = l->row + 1,
+								  .col = labs(l->cursor - l->line_start) + 1,
+								  .text = { l->cursor, 1 } };
 }
 
-static inline size_t lexer_lookup(const lexer_s *l, const string_view_s *table, size_t table_len) {
-	size_t buffer_len = labs(l->end - l->cursor);
-
+static inline size_t lexer_lookup(const char *cursor, const char *end, const string_view_s *table, size_t table_len) {
 	for (size_t i = 0; i < table_len; ++i) {
-		if (buffer_len < table[i].len)
+		if (cursor + table[i].len > end)
 			continue;
-		if (strncmp(l->cursor, table[i].data, table[i].len) == 0)
+		if (strncmp(cursor, table[i].data, table[i].len) == 0)
 			return i;
 	}
 
 	return table_len;
 }
 
-static inline int lexer_is_ident(int c) {
+static inline bool lexer_is_ident(char c) {
 	return isalnum(c) || c == '_';
 }
 
+static inline bool lexer_at_num_lit_end(const char *cursor, const char *end) {
+	return (cursor == end || isspace(*cursor)
+		|| strchr(LEXER_PUNCTS, *cursor)
+		|| lexer_lookup(cursor, end, lexer_operators, LEXER_OP_COUNT));
+}
+
 static bool lexer_get_token(lexer_s *l, token_s *t) {
-	while (l->cursor < l->end && isspace(*l->cursor)) {
+	while (l->cursor < l->end) {
 		if (*l->cursor == '\n') {
 			l->line_start = ++l->cursor;
 			l->row += 1;
 			continue;
 		}
-		l->cursor += 1;
+		if (isspace(*l->cursor)) {
+			l->cursor += 1;
+			continue;
+		}
+
+		if (l->cursor + 1 >= l->end) break;
+
+		if (strncmp(l->cursor, "//", 2) == 0) {
+			l->cursor += 2;
+			while (l->cursor < l->end && *l->cursor++ != '\n');
+			continue;
+		}
+		if (strncmp(l->cursor, "/*", 2) == 0) {
+			logging_location_s loc = lexer_location(l);
+			loc.text.len = 2;
+
+			l->cursor += 2;
+			while (l->cursor + 1 < l->end && strncmp(l->cursor++, "*/", 2) != 0);
+			if (++l->cursor == l->end) {
+				logging_tracef(LOG_ERROR, loc, "Unterminated multiline comment");
+				return false;
+			}
+			continue;
+		}
+
+		break;
 	}
 
 	t->type = TOKEN_NONE;
-	t->row  = l->row + 1;
-	t->col  = labs(l->cursor - l->line_start) + 1;
-
-	t->text.data = l->cursor;
-	t->text.len  = 1;
+	t->loc  = lexer_location(l);
 
 	if (l->cursor == l->end) return false;
 
 	if (*l->cursor == '"') {
 		l->cursor += 1;
 
-        while (*l->cursor != '"' && l->cursor < l->end) {
+		while (*l->cursor != '"' && l->cursor < l->end) {
 			if (*l->cursor == '\n') {
-				logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t),
-					"Unterminated string literal");
+				logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
 				return false;
 			}
 			l->cursor += 1;
 		}
 
-		if (l->cursor == l->end) {
-			logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t),
-				"Unterminated string literal");
+		if (l->cursor >= l->end) {
+			logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
 			return false;
 		}
 
-        t->type = TOKEN_STRING;
-        t->text.len = labs(++l->cursor - t->text.data);
+		t->type = TOKEN_STRING;
+		t->loc.text.len = labs(++l->cursor - t->loc.text.data);
 
-        return true;
-    }
+		return true;
+	}
 
 	if (isdigit(*l->cursor)) {
-        if (*l->cursor == '0') {
+		if (*l->cursor == '0') {
 			l->cursor += 1;
 
-			if (*l->cursor == 0 || isspace(*l->cursor) || ispunct(*l->cursor)) {
-                t->type = TOKEN_INT;
+			if (lexer_at_num_lit_end(l->cursor, l->end)) {
+				t->type = TOKEN_INT;
 				t->integer = 0;
-				t->text.len = labs(l->cursor - t->text.data);
+				t->loc.text.len = labs(l->cursor - t->loc.text.data);
 				return true;
-            }
+			}
 
 			char *start = l->cursor + 1;
 
 			switch (*l->cursor) {
-                case 'b': {
-                    t->integer = strtoul(start, &l->cursor, 2);
-                } break;
-                case 'o': {
-                    t->integer = strtoul(start, &l->cursor, 8);
-                } break;
-                case 'x': {
-                    t->integer = strtoul(start, &l->cursor, 16);
-                } break;
-            }
+				case 'b': {
+					t->integer = strtoul(start, &l->cursor, 2);
+				} break;
+				case 'o': {
+					t->integer = strtoul(start, &l->cursor, 8);
+				} break;
+				case 'x': {
+					t->integer = strtoul(start, &l->cursor, 16);
+				} break;
+			}
 			
-			t->text.len = labs(l->cursor - t->text.data);
+			t->loc.text.len = labs(l->cursor - t->loc.text.data);
 
-            if (l->cursor != start && (*l->cursor == 0 || isspace(*l->cursor) || ispunct(*l->cursor))) {
-                t->type = TOKEN_INT;
+			if (l->cursor != start && lexer_at_num_lit_end(l->cursor, l->end)) {
+				t->type = TOKEN_INT;
 				return true;
-            }
+			}
 
-			logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t),
-				"Invalid integer literal");
-            return false;
-        }
-
-        char *peeker = l->cursor;
-
-        while (isdigit(*peeker)) peeker++;
-
-        if (*peeker == '.') {
-            t->type = TOKEN_FLOAT;
-            t->floating = strtold(l->cursor, &l->cursor);
-			t->text.len = labs(l->cursor - t->text.data);
-
-			if (*l->cursor == 0 || isspace(*l->cursor) || ispunct(*l->cursor)) return true;
-			
-			t->text.len += 1;
-			logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t),
-				"Invalid floating point literal");
+			logging_tracef(LOG_ERROR, t->loc, "Invalid integer literal");
 			return false;
-        }
+		}
 
-		if (*peeker == 0 || isspace(*peeker) || ispunct(*peeker)) {
-            t->type = TOKEN_INT;
-            t->integer = strtoul(l->cursor, &l->cursor, 10);
-			t->text.len = labs(l->cursor - t->text.data);
+		char *peeker = l->cursor;
 
-			if (*l->cursor == 0 || isspace(*l->cursor) || ispunct(*l->cursor)) return true;
+		while (isdigit(*peeker)) peeker++;
+
+		if (*peeker == '.') {
+			t->type = TOKEN_FLOAT;
+			t->floating = strtold(l->cursor, &l->cursor);
+			t->loc.text.len = labs(l->cursor - t->loc.text.data);
+
+			if (lexer_at_num_lit_end(l->cursor, l->end))
+				return true;
 			
-			t->text.len += 1;
-			logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t),
-				"Invalid integer literal with base 10");
+			t->loc.text.len += 1;
+			logging_tracef(LOG_ERROR, t->loc, "Invalid floating point literal");
 			return false;
-        }
+		}
 
-		t->text.data = peeker;
-		logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t),
-			"Invaild numeric literal");
+		if (lexer_at_num_lit_end(peeker, l->end)) {
+			t->type = TOKEN_INT;
+			t->integer = strtoul(l->cursor, &l->cursor, 10);
+			t->loc.text.len = labs(l->cursor - t->loc.text.data);
 
-        return false;
-    }
+			if (lexer_at_num_lit_end(l->cursor, l->end))
+				return true;
+			
+			t->loc.text.len += 1;
+			logging_tracef(LOG_ERROR, t->loc, "Invalid integer literal with base 10");
+			return false;
+		}
+
+		t->loc.text.data = peeker;
+		logging_tracef(LOG_ERROR, t->loc, "Invaild numeric literal");
+
+		return false;
+	}
 	
 	if (strchr(LEXER_PUNCTS, *l->cursor) != NULL) {
-        t->type = TOKEN_PUNCT;
+		t->type = TOKEN_PUNCT;
 		t->punct = *l->cursor++;
-        return true;
-    }
+		return true;
+	}
 
-	lexer_operator_e op = lexer_lookup(l, lexer_operators, LEXER_OP_COUNT);
+	lexer_operator_e op = lexer_lookup(l->cursor, l->end, lexer_operators, LEXER_OP_COUNT);
 	if (op != LEXER_OP_COUNT) {
 		t->type = TOKEN_OPERATOR;
 		t->operator = op;
-		t->text.len = lexer_operators[op].len;
+		t->loc.text.len = lexer_operators[op].len;
 
-		l->cursor += t->text.len;
+		l->cursor += t->loc.text.len;
 
 		return true;
 	}
 	
-	lexer_keyword_e kw = lexer_lookup(l, lexer_keywords, LEXER_KEYWORD_COUNT);
+	lexer_keyword_e kw = lexer_lookup(l->cursor, l->end, lexer_keywords, LEXER_KEYWORD_COUNT);
 	if (kw != LEXER_KEYWORD_COUNT) {
 		t->type = TOKEN_KEYWORD;
 		t->keyword = kw;
-		t->text.len = lexer_keywords[kw].len;
+		t->loc.text.len = lexer_keywords[kw].len;
 
-		l->cursor += t->text.len;
+		l->cursor += t->loc.text.len;
 
 		return true;
 	}
@@ -280,14 +301,15 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 		t->type = TOKEN_IDENT;
 
 		while (l->cursor < l->end && lexer_is_ident(*(++l->cursor)))
-			t->text.len += 1;
+			t->loc.text.len += 1;
 
 		return true;
 	}
 
-	logging_tracef(LOG_ERROR, lexer_location_from_token(l->filename, t), "Unknown token");
+	logging_tracef(LOG_ERROR, t->loc, "Unknown token");
 
 	return false;
 }
 
 #endif // LEXER_H_
+
