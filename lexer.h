@@ -52,7 +52,7 @@ typedef struct {
 		lexer_keyword_e keyword;
 		uint64_t integer;
 		double floating;
-		string_view_s string;
+		string_view_s string, ident;
 	};
 } token_s;
 
@@ -376,6 +376,8 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 
 		while (l->cursor < l->end && lexer_is_ident(*(++l->cursor)))
 			t->loc.text.len += 1;
+
+		t->ident = t->loc.text;
 
 		return true;
 	}

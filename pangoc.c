@@ -25,7 +25,7 @@ int main(int argc, const char **argv) {
 					logging_tracef(LOG_HINT, t.loc, "PUNCT('%c')", t.punct);
 				} break;
 				case TOKEN_IDENT: {
-					logging_tracef(LOG_HINT, t.loc, "IDENT(%.*s)", (int)t.loc.text.len, t.loc.text.data);
+					logging_tracef(LOG_HINT, t.loc, "IDENT(%.*s)", (int)t.ident.len, t.ident.data);
 				} break;
 				case TOKEN_INT: {
 					logging_tracef(LOG_HINT, t.loc, "INT(%lu)", t.integer);
