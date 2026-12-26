@@ -31,7 +31,7 @@ int main(int argc, const char **argv) {
 				logging_tracef(LOG_HINT, t.loc, "FLOAT(%lf)", t.floating);
 			} break;
 			case TOKEN_STRING: {
-				logging_tracef(LOG_HINT, t.loc, "STRING(%.*s)", (int)t.loc.text.len, t.loc.text.data);
+				logging_tracef(LOG_HINT, t.loc, "STRING(\"%.*s\")", (int)t.string.len, t.string.data);
 			} break;
 			case TOKEN_OPERATOR: {
 				string_view_s op = lexer_operators[t.operator];

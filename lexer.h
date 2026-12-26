@@ -73,12 +73,12 @@ static string_view_s lexer_keywords[LEXER_KEYWORD_COUNT] = {
 };
 
 #ifndef LEXER_SOURCE_BUFFER_CAP
-#	define LEXER_SOURCE_BUFFER_CAP (1 << 20) // 1MB
+#	define LEXER_SOURCE_BUFFER_CAP (1 << 16) // 16KB
 #endif
 
-static char lexer_source_buffer[LEXER_SOURCE_BUFFER_CAP] = {0};
-
 static lexer_s lexer_from_file(const char *filepath) {
+	static char source_buffer[LEXER_SOURCE_BUFFER_CAP] = {0};
+
 	FILE *f = fopen(filepath, "r");
 	if (!f) {
 		logging_tracef(LOG_ERROR, LOGGING_LOC_NONE, "%s: %s", filepath, strerror(errno));
@@ -96,15 +96,15 @@ static lexer_s lexer_from_file(const char *filepath) {
 	rewind(f);
 	
 	clearerr(f);
-	fread(lexer_source_buffer, 1, filesize, f);
+	fread(source_buffer, 1, filesize, f);
 	ASSERT_ERROR(!ferror(f));
 
 	ASSERT_ERROR(fclose(f) >= 0);
 
 	return (lexer_s) { .filename = filepath,
-					   .cursor = lexer_source_buffer,
-					   .line_start = lexer_source_buffer,
-					   .end = lexer_source_buffer + filesize };
+					   .cursor = source_buffer,
+					   .line_start = source_buffer,
+					   .end = source_buffer + filesize };
 }
 
 static inline logging_location_s lexer_location(const lexer_s *l) {
@@ -133,6 +133,21 @@ static inline bool lexer_at_num_lit_end(const char *cursor, const char *end) {
 	return (cursor == end || isspace(*cursor)
 		|| strchr(LEXER_PUNCTS, *cursor)
 		|| lexer_lookup(cursor, end, lexer_operators, LEXER_OP_COUNT));
+}
+
+#define LEXER_STRING_BUFFER_CAP (1 << 12) // 4KB
+
+static char lexer_string_buffer[LEXER_STRING_BUFFER_CAP] = {0};
+static size_t lexer_string_buffer_counter = 0;
+
+static inline void lexer_sb_push(char c) {
+	ASSERT(lexer_string_buffer_counter < LEXER_STRING_BUFFER_CAP, "String buffer overflow");
+	lexer_string_buffer[lexer_string_buffer_counter++] = c;
+}
+
+static inline string_view_s lexer_sb_make_sv(size_t base) {
+	return (string_view_s) { lexer_string_buffer + base,
+							 lexer_string_buffer_counter - base };
 }
 
 static bool lexer_get_token(lexer_s *l, token_s *t) {
@@ -178,21 +193,75 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 	if (*l->cursor == '"') {
 		l->cursor += 1;
 
+		size_t base = lexer_string_buffer_counter;
+
 		while (*l->cursor != '"' && l->cursor < l->end) {
-			if (*l->cursor == '\n') {
+			char c = *l->cursor++;
+
+			if (c == '\n') {
 				logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
 				return false;
 			}
-			l->cursor += 1;
+
+			if (c != '\\') {
+				lexer_sb_push(c);
+				continue;
+			}
+
+			if (l->cursor == l->end) {
+				logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
+				return false;
+			}
+
+			c = *l->cursor++;
+
+			switch (c) {
+				case 'a': {
+					lexer_sb_push('\a');
+				} break;
+				case 'b': {
+					lexer_sb_push('\b');
+				} break;
+				case 'f': {
+					lexer_sb_push('\f');
+				} break;
+				case 'n': {
+					lexer_sb_push('\n');
+				} break;
+				case 'r': {
+					lexer_sb_push('\r');
+				} break;
+				case 't': {
+					lexer_sb_push('\t');
+				} break;
+				case 'v': {
+					lexer_sb_push('\v');
+				} break;
+				case '\\': {
+					lexer_sb_push('\\');
+				} break;
+				case '"': {
+					lexer_sb_push('"');
+				} break;
+				default: {
+					logging_location_s loc = lexer_location(l);
+					loc.text.data -= 2;
+					loc.text.len   = 2;
+					loc.col       -= 2;
+					logging_tracef(LOG_ERROR, loc, "Unknown escape sequence: '\\%c'", c);
+					return false;
+				} break;
+			}
 		}
 
-		if (l->cursor >= l->end) {
+		if (l->cursor == l->end) {
 			logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
 			return false;
 		}
 
 		t->type = TOKEN_STRING;
 		t->loc.text.len = labs(++l->cursor - t->loc.text.data);
+		t->string = lexer_sb_make_sv(base);
 
 		return true;
 	}
