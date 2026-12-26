@@ -73,11 +73,12 @@ static string_view_s lexer_keywords[LEXER_KEYWORD_COUNT] = {
 };
 
 #ifndef LEXER_SOURCE_BUFFER_CAP
-#	define LEXER_SOURCE_BUFFER_CAP (1 << 16) // 16KB
+#	define LEXER_SOURCE_BUFFER_CAP (1 << 20) // 1MB
 #endif
 
 static lexer_s lexer_from_file(const char *filepath) {
 	static char source_buffer[LEXER_SOURCE_BUFFER_CAP] = {0};
+	static size_t source_buffer_counter = 0;
 
 	FILE *f = fopen(filepath, "r");
 	if (!f) {
@@ -90,21 +91,24 @@ static lexer_s lexer_from_file(const char *filepath) {
 	long filesize = ftell(f);
 	ASSERT_ERROR(filesize >= 0);
 
-	ASSERT(filesize <= LEXER_SOURCE_BUFFER_CAP,
-		"Source buffer overflow when reading %s: %ld", filepath, filesize);
+	ASSERT(source_buffer_counter + filesize <= LEXER_SOURCE_BUFFER_CAP,
+		"Source buffer overflow when reading %s", filepath);
 
 	rewind(f);
-	
+
+	char *file_start = source_buffer + source_buffer_counter;
+	source_buffer_counter += filesize;
+
 	clearerr(f);
-	fread(source_buffer, 1, filesize, f);
+	fread(file_start, 1, filesize, f);
 	ASSERT_ERROR(!ferror(f));
 
 	ASSERT_ERROR(fclose(f) >= 0);
 
 	return (lexer_s) { .filename = filepath,
-					   .cursor = source_buffer,
-					   .line_start = source_buffer,
-					   .end = source_buffer + filesize };
+					   .cursor = file_start,
+					   .line_start = file_start,
+					   .end = file_start + filesize };
 }
 
 static inline logging_location_s lexer_location(const lexer_s *l) {
@@ -179,6 +183,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 				logging_tracef(LOG_ERROR, loc, "Unterminated multiline comment");
 				return false;
 			}
+
 			continue;
 		}
 
