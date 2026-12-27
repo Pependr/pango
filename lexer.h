@@ -5,7 +5,9 @@
 #include "logging.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -411,6 +413,37 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 
 	logging_tracef(LOG_ERROR, t->loc, "Unknown token");
 	logging_abort();
+}
+
+static inline bool lexer_peek_token(const lexer_s *l, token_s *t) {
+	lexer_s copy = *l;
+	return lexer_get_token(&copy, t);
+}
+
+static bool lexer_assert_token(lexer_s *l, token_s *t, token_type_e type, ...) {
+	if (!lexer_get_token(l, t)) return false;
+	if (t->type != type) return false;
+
+	bool result = true;
+
+	va_list args;
+	va_start(args, type);
+
+	switch (type) {
+		case TOKEN_PUNCT: {
+			result = t->punct == va_arg(args, int);
+		} break;
+		case TOKEN_OPERATOR: {
+			result = t->operator == va_arg(args, lexer_operator_e);
+		} break;
+		case TOKEN_KEYWORD: {
+			result = t->keyword == va_arg(args, lexer_keyword_e);
+		} break;
+		default: break;
+	}
+
+	va_end(args);
+	return result;
 }
 
 #endif // LEXER_H_
