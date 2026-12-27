@@ -385,7 +385,6 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 	}
 
 	logging_tracef(LOG_ERROR, t->loc, "Unknown token");
-
 	logging_abort();
 }
 

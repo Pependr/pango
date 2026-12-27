@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <stdnoreturn.h>
 
 
 typedef struct {
@@ -117,8 +118,8 @@ static inline logging_location_s logging_loc_from_sv(string_view_s text, size_t 
 	}																											\
 } while (0)
 
-static inline void logging_abort(void) {
-	fputs("Compilation aborted", LOGGING_STREAM);
+static inline noreturn void logging_abort(void) {
+	fprintf(LOGGING_STREAM, "Compilation aborted\n");
 	exit(1);
 }
 
