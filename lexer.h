@@ -156,6 +156,10 @@ static inline string_view_s lexer_sb_make_sv(size_t base) {
 							 lexer_string_buffer_counter - base };
 }
 
+#ifndef LEXER_MAX_NESTED_COMMENTS
+#	define LEXER_MAX_NESTED_COMMENTS 16
+#endif
+
 static bool lexer_get_token(lexer_s *l, token_s *t) {
 	while (l->cursor < l->end) {
 		if (*l->cursor == '\n') {
@@ -176,15 +180,36 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 			continue;
 		}
 		if (strncmp(l->cursor, "/*", 2) == 0) {
-			logging_location_s loc = lexer_location(l);
-			loc.text.len = 2;
+			size_t depth = 1;
+			logging_location_s locs[LEXER_MAX_NESTED_COMMENTS] = { lexer_location(l) };
 
 			l->cursor += 2;
-			while (l->cursor + 1 < l->end && strncmp(l->cursor++, "*/", 2) != 0);
-			if (++l->cursor == l->end) {
+
+			while (depth > 0 && l->cursor + 1 < l->end) {
+				if (strncmp(l->cursor, "/*", 2) == 0) {
+					ASSERT(depth + 1 < LEXER_MAX_NESTED_COMMENTS, "Location buffer overflow");
+					locs[depth++] = lexer_location(l);
+				} else if (strncmp(l->cursor, "*/", 2) == 0) {
+					depth -= 1;
+				}
+
+				if (*l->cursor == '\n') {
+					l->row += 1;
+					l->line_start = l->cursor + 1;
+				}
+
+				l->cursor += 1;
+			}
+
+			if (depth != 0) {
+				logging_location_s loc = locs[depth - 1];
+				loc.text.len = 2;
+
 				logging_tracef(LOG_ERROR, loc, "Unterminated multiline comment");
 				logging_abort();
 			}
+
+			l->cursor += 1;
 
 			continue;
 		}
