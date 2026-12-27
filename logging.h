@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdnoreturn.h>
 
 
@@ -63,8 +64,13 @@ static void logging_trace_token(FILE *stream, logging_location_s loc, logging_co
 	const char *prologue = loc.text.data - loc.col + 1;
 	size_t prologue_len  = loc.col - 1;
 
-	const char *epilogue = loc.text.data + loc.text.len;
-	size_t epilogue_len  = strcspn(loc.text.data, "\n") - loc.text.len;
+	const char *epilogue = NULL;
+	size_t epilogue_len  = 0;
+	
+	if (*loc.text.data != '\n') {
+		epilogue = loc.text.data + loc.text.len;
+		epilogue_len = strcspn(loc.text.data, "\n") - loc.text.len;
+	}
 
 	fprintf(stream, "%.*s", (int)prologue_len, prologue);
 
@@ -72,7 +78,9 @@ static void logging_trace_token(FILE *stream, logging_location_s loc, logging_co
 
 	fprintf(stream, LOGGING_COLORED("%.*s"), highlight, (int)loc.text.len, loc.text.data);
 
-	fprintf(stream, "%.*s\n", (int)epilogue_len, epilogue);
+	if (*loc.text.data != '\n') {
+		fprintf(stream, "%.*s\n", (int)epilogue_len, epilogue);
+	}
 
 	fprintf(stream, "\x1b" "8" "\x1b[B");
 
@@ -86,11 +94,12 @@ static void logging_tracef(log_level_e lvl, logging_location_s loc, const char *
 	if (lvl == LOG_WARN && !logging_warns) return;
 	if (lvl == LOG_HINT && !logging_hints) return;
 
-	if (loc.filename && loc.row != 0 && loc.col != 0)
+	if (loc.filename != NULL && loc.row != 0 && loc.col != 0)
 		fprintf(LOGGING_STREAM, "[%s:%lu:%lu] ", loc.filename, loc.row, loc.col);
 
-	fprintf(LOGGING_STREAM, LOGGING_COLORED("%s") ": ",
-		logging_level_info[lvl].clr, logging_level_info[lvl].str);
+	log_level_info_s info = logging_level_info[lvl];
+
+	fprintf(LOGGING_STREAM, LOGGING_COLORED("%s") ": ", info.clr, info.str);
 
 	va_list args;
 	va_start(args, fmt);
