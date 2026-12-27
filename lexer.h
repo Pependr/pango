@@ -83,7 +83,7 @@ static lexer_s lexer_from_file(const char *filepath) {
 	FILE *f = fopen(filepath, "r");
 	if (!f) {
 		logging_tracef(LOG_ERROR, LOGGING_LOC_NONE, "%s: %s", filepath, strerror(errno));
-		return (lexer_s) {0};
+		logging_abort();
 	}
 
 	ASSERT_ERROR(fseek(f, 0, SEEK_END) >= 0);
@@ -139,7 +139,9 @@ static inline bool lexer_at_num_lit_end(const char *cursor, const char *end) {
 		|| lexer_lookup(cursor, end, lexer_operators, LEXER_OP_COUNT));
 }
 
-#define LEXER_STRING_BUFFER_CAP (1 << 12) // 4KB
+#ifndef LEXER_STRING_BUFFER_CAP
+#	define LEXER_STRING_BUFFER_CAP (1 << 12) // 4KB
+#endif
 
 static char lexer_string_buffer[LEXER_STRING_BUFFER_CAP] = {0};
 static size_t lexer_string_buffer_counter = 0;
@@ -181,7 +183,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 			while (l->cursor + 1 < l->end && strncmp(l->cursor++, "*/", 2) != 0);
 			if (++l->cursor == l->end) {
 				logging_tracef(LOG_ERROR, loc, "Unterminated multiline comment");
-				return false;
+				logging_abort();
 			}
 
 			continue;
@@ -205,7 +207,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 
 			if (c == '\n') {
 				logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
-				return false;
+				logging_abort();
 			}
 
 			if (c != '\\') {
@@ -215,7 +217,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 
 			if (l->cursor == l->end) {
 				logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
-				return false;
+				logging_abort();
 			}
 
 			c = *l->cursor++;
@@ -254,14 +256,14 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 					loc.text.len   = 2;
 					loc.col       -= 2;
 					logging_tracef(LOG_ERROR, loc, "Unknown escape sequence: '\\%c'", c);
-					return false;
+					logging_abort();
 				} break;
 			}
 		}
 
 		if (l->cursor == l->end) {
 			logging_tracef(LOG_ERROR, t->loc, "Unterminated string literal");
-			return false;
+			logging_abort();
 		}
 
 		t->type = TOKEN_STRING;
@@ -304,7 +306,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 			}
 
 			logging_tracef(LOG_ERROR, t->loc, "Invalid integer literal");
-			return false;
+			logging_abort();
 		}
 
 		char *peeker = l->cursor;
@@ -321,7 +323,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 			
 			t->loc.text.len += 1;
 			logging_tracef(LOG_ERROR, t->loc, "Invalid floating point literal");
-			return false;
+			logging_abort();
 		}
 
 		if (lexer_at_num_lit_end(peeker, l->end)) {
@@ -334,13 +336,13 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 			
 			t->loc.text.len += 1;
 			logging_tracef(LOG_ERROR, t->loc, "Invalid integer literal with base 10");
-			return false;
+			logging_abort();
 		}
 
 		t->loc.text.data = peeker;
 		logging_tracef(LOG_ERROR, t->loc, "Invaild numeric literal");
 
-		return false;
+		logging_abort();
 	}
 	
 	if (strchr(LEXER_PUNCTS, *l->cursor) != NULL) {
@@ -384,7 +386,7 @@ static bool lexer_get_token(lexer_s *l, token_s *t) {
 
 	logging_tracef(LOG_ERROR, t->loc, "Unknown token");
 
-	return false;
+	logging_abort();
 }
 
 #endif // LEXER_H_

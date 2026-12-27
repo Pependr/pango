@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 
 
 typedef struct {
@@ -115,5 +116,10 @@ static inline logging_location_s logging_loc_from_sv(string_view_s text, size_t 
 		fprintf(LOGGING_STREAM, "\x1b" "8" "\x1b[2B" LOGGING_COLORED(fmt) "\n", COLOR_WHITE, ##__VA_ARGS__);	\
 	}																											\
 } while (0)
+
+static inline void logging_abort(void) {
+	fputs("Compilation aborted", LOGGING_STREAM);
+	exit(1);
+}
 
 #endif // LOGGING_H_

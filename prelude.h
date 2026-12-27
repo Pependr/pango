@@ -5,7 +5,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include <stdio.h>
 #include <assert.h>
+#include <stdlib.h>
 
 typedef struct {
 	const char *data;
@@ -14,16 +16,19 @@ typedef struct {
 
 #define SV_LIT(lit) ((string_view_s) { .data = (lit), .len = sizeof(lit) - 1 })
 
+#define UNREACHABLE do {														\
+	fprintf(stderr, "[%s:%d] %s: UNREACHABLE\n", __FILE__, __LINE__, __func__);	\
+	abort();																	\
+} while (0)
+
 #ifdef DEBUG
 
 #include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define ASSERT(expr, msg, ...) do {																		\
 	if (!(expr)) {																						\
-		fprintf(stderr, "[%s:%d] ASSERT: %s: "msg"\n", __FILE__, __LINE__, __func__, ##__VA_ARGS__);	\
+		fprintf(stderr, "[%s:%d] %s: ASSERT: "msg"\n", __FILE__, __LINE__, __func__, ##__VA_ARGS__);	\
 		abort();																						\
 	}																									\
 } while (0)
