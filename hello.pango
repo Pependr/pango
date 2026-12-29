@@ -1,7 +1,7 @@
 import io;
 
 main: [] -> int32 = {
-	io.println /* dude */ "yo, \"snapchat\"!"; // bruh
+	io.println "yo, snapchat!";
 
 	x: float32 = 6.7;
 

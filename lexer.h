@@ -36,6 +36,10 @@ typedef enum {
 	LEXER_OP_ARROW,
 	LEXER_OP_EQ,
 	LEXER_OP_DOT,
+	LEXER_OP_INC,
+	LEXER_OP_PLUS,
+	LEXER_OP_MINUS,
+	LEXER_OP_STAR,
 	LEXER_OP_COUNT,
 } lexer_operator_e;
 
@@ -60,12 +64,16 @@ typedef struct {
 
 #define LEXER_PUNCTS ";,()[]{}"
 
-static_assert(LEXER_OP_COUNT == 4, "Operators count has been updated");
+static_assert(LEXER_OP_COUNT == 8, "Operators count has been updated");
 static string_view_s lexer_operators[LEXER_OP_COUNT] = {
 	[LEXER_OP_COLON] = SV_LIT(":"),
 	[LEXER_OP_ARROW] = SV_LIT("->"),
 	[LEXER_OP_EQ] = SV_LIT("="),
 	[LEXER_OP_DOT] = SV_LIT("."),
+	[LEXER_OP_PLUS] = SV_LIT("+"),
+	[LEXER_OP_MINUS] = SV_LIT("-"),
+	[LEXER_OP_STAR] = SV_LIT("*"),
+	[LEXER_OP_INC] = SV_LIT("++"),
 };
 
 static_assert(LEXER_KEYWORD_COUNT == 2, "Keywords count has been updated");
@@ -420,30 +428,28 @@ static inline bool lexer_peek_token(const lexer_s *l, token_s *t) {
 	return lexer_get_token(&copy, t);
 }
 
-static bool lexer_assert_token(lexer_s *l, token_s *t, token_type_e type, ...) {
-	if (!lexer_get_token(l, t)) return false;
+static bool token_eq(const token_s *t, token_type_e type, uint32_t val) {
 	if (t->type != type) return false;
-
-	bool result = true;
-
-	va_list args;
-	va_start(args, type);
 
 	switch (type) {
 		case TOKEN_PUNCT: {
-			result = t->punct == va_arg(args, int);
+			return t->punct == (char)val;
 		} break;
 		case TOKEN_OPERATOR: {
-			result = t->operator == va_arg(args, lexer_operator_e);
+			return t->operator == (lexer_operator_e)val;
 		} break;
 		case TOKEN_KEYWORD: {
-			result = t->keyword == va_arg(args, lexer_keyword_e);
+			return t->keyword == (lexer_keyword_e)val;
 		} break;
 		default: break;
 	}
 
-	va_end(args);
-	return result;
+	UNREACHABLE;
+}
+
+static inline bool lexer_skip_token(lexer_s *l) {
+	token_s t = {0};
+	return lexer_get_token(l, &t);
 }
 
 #endif // LEXER_H_
