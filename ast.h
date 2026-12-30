@@ -34,10 +34,12 @@ typedef enum {
 	
 	// expr = term | unary | binary | list | codeblock
 	// statement = expr | keyword , ? whatever ?
-	AST_UNARY,     // op , expr | expr , op
-	AST_BINARY,    // expr , op , [ expr ]
-	AST_LIST,      // '[' , { expr , ',' } , ']'
-	AST_CODEBLOCK, // '{' , { statement , ';' } , '}'
+	AST_UNARY_PREFIX,  // op , expr
+	AST_UNARY_POSTFIX, // expr , op
+	AST_BINARY,        // expr , op , expr
+	AST_SUBSCRIPT,     // expr , '[' , expr , ']'
+	AST_LIST,          // '[' , { expr , ',' } , ']'
+	AST_CODEBLOCK,     // '{' , { statement , ';' } , '}'
 } ast_type_e;
 
 #define AST_BASE_FIELDS		\
@@ -81,12 +83,14 @@ typedef struct {
 typedef struct {
 	AST_BASE_FIELDS;
 	lexer_operator_e op;
-	enum {
-		AST_UNARY_PREFIX,
-		AST_UNARY_POSTFIX
-	} kind;
 	ast_node_s *operand;
-} ast_unary_s;
+} ast_unary_prefix_s;
+
+typedef struct {
+	AST_BASE_FIELDS;
+	lexer_operator_e op;
+	ast_node_s *operand;
+} ast_unary_postfix_s;
 
 typedef struct {
 	AST_BASE_FIELDS;
@@ -94,6 +98,12 @@ typedef struct {
 	ast_node_s *lhs;
 	ast_node_s /* nullable */ *rhs;
 } ast_binary_s;
+
+typedef struct {
+	AST_BASE_FIELDS;
+	ast_node_s *base;
+	ast_node_s *index;
+} ast_subscript_s;
 
 typedef struct ast_list_item ast_list_item_s;
 struct ast_list_item {
@@ -143,11 +153,11 @@ static size_t ast_postfix_bp[LEXER_OP_COUNT] = {
 
 
 static ast_node_s *ast_term(lexer_s *l);
-
-static ast_unary_s *ast_unary_prefix(lexer_s *l);
-static ast_unary_s *ast_unary_postfix(lexer_s *l, ast_node_s *lhs);
-
+static ast_unary_prefix_s *ast_unary_prefix(lexer_s *l);
+static ast_unary_postfix_s *ast_unary_postfix(lexer_s *l, ast_node_s *lhs);
+static ast_subscript_s *ast_subscript(lexer_s *l, ast_node_s *base);
 static ast_binary_s *ast_binary(lexer_s *l, ast_node_s *lhs);
+static ast_list_s *ast_list(lexer_s *l);
 
 static ast_node_s *ast_expr(lexer_s *l, size_t min_bp);
 
@@ -196,7 +206,7 @@ static ast_node_s *ast_term(lexer_s *l) {
 }
 
 
-static ast_unary_s *ast_unary_prefix(lexer_s *l) {
+static ast_unary_prefix_s *ast_unary_prefix(lexer_s *l) {
 	token_s tok = {0};
 
 	if (!lexer_get_token(l, &tok))
@@ -209,18 +219,17 @@ static ast_unary_s *ast_unary_prefix(lexer_s *l) {
 		logging_abort();
 	}
 
-	ast_unary_s *unop = ast_arena_alloc(sizeof(ast_unary_s));
-	unop->type    = AST_UNARY;
+	ast_unary_prefix_s *unop = ast_arena_alloc(sizeof(ast_unary_prefix_s));
+	unop->type    = AST_UNARY_PREFIX;
 	unop->loc     = tok.loc;
 	unop->op      = tok.operator;
-	unop->kind    = AST_UNARY_PREFIX;
 	unop->operand = ast_expr(l, bp);
 	
 	return unop;
 }
 
 
-static ast_unary_s *ast_unary_postfix(lexer_s *l, ast_node_s *lhs) {
+static ast_unary_postfix_s *ast_unary_postfix(lexer_s *l, ast_node_s *lhs) {
 	token_s tok = {0};
 
 	if (!lexer_get_token(l, &tok))
@@ -232,11 +241,10 @@ static ast_unary_s *ast_unary_postfix(lexer_s *l, ast_node_s *lhs) {
 		logging_abort();
 	}
 
-	ast_unary_s *unop = ast_arena_alloc(sizeof(ast_unary_s));
-	unop->type    = AST_UNARY;
+	ast_unary_postfix_s *unop = ast_arena_alloc(sizeof(ast_unary_postfix_s));
+	unop->type    = AST_UNARY_POSTFIX;
 	unop->loc     = tok.loc;
 	unop->op      = tok.operator;
-	unop->kind    = AST_UNARY_POSTFIX;
 	unop->operand = lhs;
 	
 	return unop;
@@ -267,6 +275,76 @@ static ast_binary_s *ast_binary(lexer_s *l, ast_node_s *lhs) {
 }
 
 
+static ast_subscript_s *ast_subscript(lexer_s *l, ast_node_s *base) {
+	token_s tok = {0};
+
+	if (!lexer_get_token(l, &tok) || !token_eq(&tok, TOKEN_PUNCT, '[')) {
+		logging_tracef(LOG_ERROR, tok.loc, "Expected '['");
+		logging_abort();
+	}
+	
+	ast_subscript_s *sub = ast_arena_alloc(sizeof(ast_subscript_s));
+	sub->type  = AST_SUBSCRIPT;
+	sub->loc   = tok.loc;
+	sub->base  = base;
+	sub->index = ast_expr(l, 0);
+
+	if (!lexer_get_token(l, &tok) || !token_eq(&tok, TOKEN_PUNCT, ']')) {
+		logging_tracef(LOG_ERROR, tok.loc, "Expected ']'");
+		logging_abort();
+	}
+	
+	return sub;
+}
+
+
+static ast_list_s *ast_list(lexer_s *l) {
+	token_s tok = {0};
+
+	if (!lexer_get_token(l, &tok) || !token_eq(&tok, TOKEN_PUNCT, '['))
+		ASSERT(false, "Unexpected end of file");
+	
+	ast_list_s *list = ast_arena_alloc(sizeof(ast_list_s));
+	list->type = AST_LIST;
+	list->loc = tok.loc;
+	list->items_len = 0;
+	list->items = NULL;
+
+	if (lexer_peek_token(l, &tok) && token_eq(&tok, TOKEN_PUNCT, ']')) {
+		lexer_skip_token(l);
+		return list;
+	}
+
+	ast_list_item_s *item = ast_arena_alloc(sizeof(ast_list_item_s));
+	item->expr = ast_expr(l, 0);
+
+	list->items = item;
+	list->items_len = 1;
+
+	while (lexer_peek_token(l, &tok) && !token_eq(&tok, TOKEN_PUNCT, ']')) {
+		if (!token_eq(&tok, TOKEN_PUNCT, ',')) {
+			logging_tracef(LOG_ERROR, tok.loc, "Expected ','");
+			logging_abort();
+		}
+
+		lexer_skip_token(l);
+		if (lexer_peek_token(l, &tok) && token_eq(&tok, TOKEN_PUNCT, ']')) break;
+
+		list->items_len += 1;
+		item->next = ast_arena_alloc(sizeof(*item));
+		item = item->next;
+		item->expr = ast_expr(l, 0);
+	}
+
+	if (!lexer_get_token(l, &tok) || !token_eq(&tok, TOKEN_PUNCT, ']')) {
+		logging_tracef(LOG_ERROR, tok.loc, "Expected ']'");
+		logging_abort();
+	}
+
+	return list;
+}
+
+
 static ast_node_s *ast_expr(lexer_s *l, size_t min_bp) {
 	token_s tok = {0};
 
@@ -286,17 +364,26 @@ static ast_node_s *ast_expr(lexer_s *l, size_t min_bp) {
 			lhs = (ast_node_s *)ast_unary_prefix(l);
 		} break;
 		case TOKEN_PUNCT: {
-			if (tok.punct != '(') {
-				logging_tracef(LOG_ERROR, tok.loc, "Expected '('");
-				logging_abort();
-			}
-
-			lexer_skip_token(l);
-			lhs = ast_expr(l, 0);
-
-			if (!lexer_get_token(l, &tok) || !token_eq(&tok, TOKEN_PUNCT, ')')) {
-				logging_tracef(LOG_ERROR, tok.loc, "Expected ')'");
-				logging_abort();
+			switch (tok.punct) {
+				case '(': {
+					lexer_skip_token(l);
+					lhs = ast_expr(l, 0);
+		
+					if (!lexer_get_token(l, &tok) || !token_eq(&tok, TOKEN_PUNCT, ')')) {
+						logging_tracef(LOG_ERROR, tok.loc, "Expected ')'");
+						logging_abort();
+					}
+				} break;
+				case '[': {
+					lhs = (ast_node_s *)ast_list(l);
+				} break;
+				case '{': {
+					ASSERT(false, "Codeblocks are not implemented");
+				} break;
+				default: {
+					logging_tracef(LOG_ERROR, tok.loc, "Unexpected punctuation mark");
+					logging_abort();
+				} break;
 			}
 		} break;
 		default: {
@@ -306,6 +393,11 @@ static ast_node_s *ast_expr(lexer_s *l, size_t min_bp) {
 	}
 
 	while (lexer_peek_token(l, &tok)) {
+		if (token_eq(&tok, TOKEN_PUNCT, '[')) {
+			lhs = (ast_node_s *)ast_subscript(l, lhs);
+			continue;
+		}
+
 		if (tok.type != TOKEN_OPERATOR) break;
 
 		size_t unop_bp = ast_postfix_bp[tok.operator];

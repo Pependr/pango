@@ -28,22 +28,32 @@ static void print_ast(ast_node_s *ast, size_t indent) {
 			print_ast(binop->lhs, indent + 4);
 			print_ast(binop->rhs, indent + 4);
 		} break;
-		case AST_UNARY: {
-			ast_unary_s *unop = (ast_unary_s *)ast;
+		case AST_UNARY_PREFIX: {
+			ast_unary_prefix_s *unop = (ast_unary_prefix_s *)ast;
 			string_view_s op = lexer_operators[unop->op];
-			switch (unop->kind) {
-				case AST_UNARY_PREFIX: {
-					printf(INDENT"%.*sx\n", indent, (int)op.len, op.data);
-				} break;
-				case AST_UNARY_POSTFIX: {
-					printf(INDENT"x%.*s\n", indent, (int)op.len, op.data);
-				} break;
-			}
+			printf(INDENT"%.*sx\n", indent, (int)op.len, op.data);
 			print_ast(unop->operand, indent + 4);
 		} break;
+		case AST_UNARY_POSTFIX: {
+			ast_unary_postfix_s *unop = (ast_unary_postfix_s *)ast;
+			string_view_s op = lexer_operators[unop->op];
+			printf(INDENT"x%.*s\n", indent, (int)op.len, op.data);
+			print_ast(unop->operand, indent + 4);
+		} break;
+		case AST_SUBSCRIPT: {
+			ast_subscript_s *sub = (ast_subscript_s *)ast;
+			printf(INDENT"a[i]\n", indent);
+			print_ast(sub->base, indent + 4);
+			print_ast(sub->index, indent + 4);
+		} break;
+		case AST_LIST: {
+			ast_list_s *list = (ast_list_s *)ast;
+			printf(INDENT"list\n", indent);
+			for (ast_list_item_s *i = list->items; i; i = i->next)
+				print_ast(i->expr, indent + 4);
+		} break;
 		default: {
-			logging_tracef(LOG_ERROR, ast->loc, "Unsupported node type");
-			logging_abort();
+			ASSERT(false, "Unsupported node type");
 		} break;
 	}
 }
